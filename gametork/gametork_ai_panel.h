@@ -7,6 +7,7 @@
 #include "editor/editor_undo_redo_manager.h"
 #include "scene/gui/box_container.h"
 #include "scene/gui/button.h"
+#include "scene/gui/check_box.h"
 #include "scene/gui/label.h"
 #include "scene/gui/line_edit.h"
 #include "scene/gui/text_edit.h"
@@ -14,7 +15,90 @@
 
 class GameTorkAIPanel : public VBoxContainer {
     LineEdit *key = nullptr;
-    LineEdit *model = nullptr;
+    Label *model = nullptr;
+    CheckBox *cost_confirm = nullptr;
+    Button *discover = nullptr;
+    String selected_model;
+    String verified_key;
+    bool gemini = false;
+    bool listing = false;
+    bool busy = false;
+    void set_busy(bool value) {
+        busy = value;
+        key->set_editable(!value);
+        discover->set_disabled(value);
+        send->set_disabled(value || selected_model.is_empty());
+    }
+    void key_changed(const String &value) {
+        selected_model = "";
+        verified_key = "";
+        cost_confirm->set_pressed(false);
+        model->set_text("Otomatik model: henuz dogrulanmadi");
+        send->set_disabled(true);
+        pending.clear();
+        apply->set_disabled(true);
+    }
+    void submit_key(const String &value) { discover_models(); }
+    void discover_models() {
+        if (busy) return;
+        String k = key->get_text().strip_edges();
+        if (k.is_empty()) { output->set_text("API anahtarini gir."); return; }
+        if (!k.begins_with("sk-") && !k.begins_with("AIza")) {
+            output->set_text("Taninmayan anahtar. OpenAI (sk-) veya Gemini (AIza) anahtari kullan.");
+            return;
+        }
+        gemini = k.begins_with("AIza");
+        selected_model = "";
+        verified_key = "";
+        pending.clear();
+        apply->set_disabled(true);
+        cost_confirm->set_pressed(false);
+        cost_confirm->set_text(gemini ? "Google projemin ucretsiz katmanda ve faturalandirmasinin kapali oldugunu dogruladim." : "API kredi/butce durumumu kontrol ettim; bu istek ucret dogurabilir.");
+        listing = true;
+        set_busy(true);
+        Vector<String> headers;
+        headers.push_back(gemini ? "x-goog-api-key: " + k : "Authorization: Bearer " + k);
+        String url = gemini ? "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000" : "https://api.openai.com/v1/models";
+        output->set_text("Erisilebilir modeller sorgulaniyor (uretim istegi yok)...");
+        if (http->request(url, headers) != OK) {
+            listing = false; set_busy(false); output->set_text("Model listesi alinamadi.");
+        }
+    }
+    void choose_model(const Dictionary &envelope) {
+        Array available;
+        Variant raw = envelope.get(gemini ? "models" : "data", Variant());
+        if (raw.get_type() != Variant::ARRAY) { output->set_text("Model listesi gecersiz."); return; }
+        Array entries = raw;
+        for (int i = 0; i < entries.size(); i++) {
+            if (entries[i].get_type() != Variant::DICTIONARY) continue;
+            Dictionary entry = entries[i];
+            String id = entry.get(gemini ? "name" : "id", "");
+            if (gemini) {
+                Variant methods_raw = entry.get("supportedGenerationMethods", Variant());
+                if (methods_raw.get_type() != Variant::ARRAY) continue;
+                Array methods = methods_raw;
+                if (!methods.has("generateContent")) continue;
+                id = id.trim_prefix("models/");
+            }
+            available.push_back(id);
+        }
+        // Reviewed allowlists, 2026-12-08. Do not guess unknown model pricing.
+        const char *gemini_rank[] = { "gemini-4-hydrogen", "gemini-3.8-flash" };
+        const char *openai_rank[] = { "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-luna" };
+        int count = gemini ? 2 : 4;
+        for (int i = 0; i < count; i++) {
+            String id = gemini ? gemini_rank[i] : openai_rank[i];
+            if (available.has(id)) { selected_model = id; break; }
+        }
+        if (selected_model.is_empty()) {
+            model->set_text("Uygun model bulunamadi");
+            output->set_text("Bilinen uygun modeller bu anahtarin listesinde yok. Bilinmeyen veya sadece ucretli Gemini modellerine gecilmeyecek.");
+            return;
+        }
+        verified_key = key->get_text().strip_edges();
+        model->set_text("Otomatik: " + selected_model);
+        output->set_text("Model listesinde bulundu: " + selected_model + "\nBu liste kota veya ucretsiz kullanim garantisi vermez. Uretimden once maliyet durumunu dogrula.");
+    }
     TextEdit *prompt = nullptr;
     TextEdit *output = nullptr;
     Button *send = nullptr;
@@ -26,6 +110,12 @@ class GameTorkAIPanel : public VBoxContainer {
         return type == "Node2D" || type == "Node3D" || type == "Label" || type == "Button" || type == "Camera2D" || type == "Camera3D" || type == "DirectionalLight3D" || type == "Sprite2D" || type == "MeshInstance3D" || type == "Control" || type == "ColorRect";
     }
     void ask() {
+        if (busy || selected_model.is_empty() || verified_key != key->get_text().strip_edges()) {
+            output->set_text("Once API anahtarini dogrula."); return;
+        }
+        if (!cost_confirm->is_pressed()) {
+            output->set_text("Maliyet durumu dogrulanmadi. Uretim istegi gonderilmedi."); return;
+        }
         pending.clear();
         apply->set_disabled(true);
         Node *root = EditorNode::get_singleton()->get_edited_scene();
@@ -51,36 +141,78 @@ class GameTorkAIPanel : public VBoxContainer {
         Dictionary user;
         user["role"] = "user";
         user["content"] = prompt->get_text() + "\nScene data: " + JSON::stringify(context);
-        Array messages; messages.push_back(system); messages.push_back(user);
-        Dictionary format; format["type"] = "json_object";
-        Dictionary body; body["model"] = model->get_text().strip_edges(); body["messages"] = messages; body["response_format"] = format;
+        Dictionary body;
         Vector<String> headers;
         headers.push_back("Content-Type: application/json");
-        headers.push_back("Authorization: Bearer " + key->get_text().strip_edges());
-        send->set_disabled(true);
-        output->set_text("AI yaniti bekleniyor...");
-        Error err = http->request("https://api.openai.com/v1/chat/completions", headers, HTTPClient::METHOD_POST, JSON::stringify(body));
-        if (err != OK) { send->set_disabled(false); output->set_text("Baglanti baslatilamadi."); }
+        String url;
+        if (gemini) {
+            headers.push_back("x-goog-api-key: " + verified_key);
+            url = "https://generativelanguage.googleapis.com/v1beta/models/" + selected_model + ":generateContent";
+            Dictionary part; part["text"] = String(system["content"]) + "\n" + String(user["content"]);
+            Array parts; parts.push_back(part);
+            Dictionary message; message["role"] = "user"; message["parts"] = parts;
+            Array contents; contents.push_back(message); body["contents"] = contents;
+            Dictionary config; config["responseMimeType"] = "application/json"; config["maxOutputTokens"] = 4096;
+            body["generationConfig"] = config;
+        } else {
+            headers.push_back("Authorization: Bearer " + verified_key);
+            url = "https://api.openai.com/v1/responses";
+            body["model"] = selected_model;
+            body["instructions"] = system["content"];
+            body["input"] = user["content"];
+            body["max_output_tokens"] = 4096;
+            body["store"] = false;
+        }
+        cost_confirm->set_pressed(false);
+        listing = false;
+        set_busy(true);
+        output->set_text("AI yaniti bekleniyor: " + selected_model);
+        Error err = http->request(url, headers, HTTPClient::METHOD_POST, JSON::stringify(body));
+        if (err != OK) { set_busy(false); output->set_text("Baglanti baslatilamadi."); }
     }
     void response(int result, int code, const PackedStringArray &headers, const PackedByteArray &body) {
-        send->set_disabled(false);
+        bool was_listing = listing;
+        listing = false;
+        set_busy(false);
         if (result != HTTPRequest::RESULT_SUCCESS || code != 200) {
-            output->set_text("AI istegi basarisiz. HTTP: " + itos(code) + ". Anahtar, model, bakiye ve interneti kontrol et."); return;
+            output->set_text("AI istegi basarisiz. HTTP: " + itos(code) + ". Kota, izin ve faturalandirmayi kontrol et. Otomatik ucretli gecis yapilmadi.");
+            return;
         }
         Variant parsed = JSON::parse_string(String::utf8((const char *)body.ptr(), body.size()));
         if (parsed.get_type() != Variant::DICTIONARY) { output->set_text("Gecersiz API yaniti."); return; }
         Dictionary envelope = parsed;
-        Variant cv = envelope.get("choices", Variant());
-        if (cv.get_type() != Variant::ARRAY) return;
-        Array choices = cv;
-        if (choices.is_empty() || choices[0].get_type() != Variant::DICTIONARY) return;
-        Dictionary choice = choices[0];
-        Variant mv = choice.get("message", Variant());
-        if (mv.get_type() != Variant::DICTIONARY) return;
-        Dictionary msg = mv;
-        Variant content = msg.get("content", Variant());
-        if (content.get_type() != Variant::STRING) return;
-        Variant plan = JSON::parse_string(String(content));
+        if (was_listing) {
+            choose_model(envelope);
+            set_busy(false);
+            return;
+        }
+        String content;
+        if (gemini) {
+            Array candidates = envelope.get("candidates", Array());
+            if (!candidates.is_empty()) {
+                Dictionary candidate = candidates[0];
+                Dictionary message = candidate.get("content", Dictionary());
+                Array parts = message.get("parts", Array());
+                for (int i = 0; i < parts.size(); i++) {
+                    Dictionary part = parts[i];
+                    if (!bool(part.get("thought", false))) content += String(part.get("text", ""));
+                }
+            }
+        } else {
+            Array items = envelope.get("output", Array());
+            for (int i = 0; i < items.size(); i++) {
+                Dictionary item = items[i];
+                if (String(item.get("type", "")) != "message") continue;
+                Array parts = item.get("content", Array());
+                for (int j = 0; j < parts.size(); j++) {
+                    Dictionary part = parts[j];
+                    if (String(part.get("type", "")) == "output_text") content += String(part.get("text", ""));
+                }
+            }
+        }
+        content = content.strip_edges();
+        if (content.begins_with("```json") && content.ends_with("```")) content = content.substr(7, content.length() - 10).strip_edges();
+        Variant plan = JSON::parse_string(content);
         if (plan.get_type() != Variant::DICTIONARY) { output->set_text("AI plani JSON degil."); return; }
         Dictionary d = plan;
         String summary = d.get("summary", "");
@@ -125,13 +257,18 @@ class GameTorkAIPanel : public VBoxContainer {
 public:
     GameTorkAIPanel() {
         set_custom_minimum_size(Size2(0, 230));
-        Label *notice = memnew(Label); notice->set_text("GameTork AI | Komut ve sahne ozeti OpenAI'a gonderilir. Anahtar oturumluk."); add_child(notice);
+        Label *notice = memnew(Label); notice->set_text("GameTork AI | Komut ve sahne ozeti secilen saglayiciya gonderilir. Anahtar oturumluk."); add_child(notice);
         HBoxContainer *settings = memnew(HBoxContainer); add_child(settings);
-        key = memnew(LineEdit); key->set_secret(true); key->set_placeholder("OpenAI API key"); key->set_h_size_flags(Control::SIZE_EXPAND_FILL); settings->add_child(key);
-        model = memnew(LineEdit); model->set_text("gpt-4.1-mini"); model->set_h_size_flags(Control::SIZE_EXPAND_FILL); settings->add_child(model);
+        key = memnew(LineEdit); key->set_secret(true); key->set_placeholder("OpenAI veya Gemini API key"); key->set_h_size_flags(Control::SIZE_EXPAND_FILL); settings->add_child(key);
+        discover = memnew(Button); discover->set_text("Anahtari dogrula"); settings->add_child(discover);
+        model = memnew(Label); model->set_text("Otomatik model: henuz dogrulanmadi"); add_child(model);
+        cost_confirm = memnew(CheckBox); cost_confirm->set_text("API maliyetini dogrula"); add_child(cost_confirm);
+        discover->connect("pressed", callable_mp(this, &GameTorkAIPanel::discover_models));
+        key->connect("text_changed", callable_mp(this, &GameTorkAIPanel::key_changed));
+        key->connect("text_submitted", callable_mp(this, &GameTorkAIPanel::submit_key));
         prompt = memnew(TextEdit); prompt->set_placeholder("Oyun komutu (ses icin klavye mikrofonu)"); prompt->set_custom_minimum_size(Size2(0, 56)); add_child(prompt);
         HBoxContainer *buttons = memnew(HBoxContainer); add_child(buttons);
-        send = memnew(Button); send->set_text("AI'ya gonder"); buttons->add_child(send); send->connect("pressed", callable_mp(this, &GameTorkAIPanel::ask));
+        send = memnew(Button); send->set_text("AI'ya gonder"); send->set_disabled(true); buttons->add_child(send); send->connect("pressed", callable_mp(this, &GameTorkAIPanel::ask));
         apply = memnew(Button); apply->set_text("Plani uygula"); apply->set_disabled(true); buttons->add_child(apply); apply->connect("pressed", callable_mp(this, &GameTorkAIPanel::apply_plan));
         output = memnew(TextEdit); output->set_editable(false); output->set_v_size_flags(Control::SIZE_EXPAND_FILL); output->set_custom_minimum_size(Size2(0, 70)); add_child(output);
         http = memnew(HTTPRequest); add_child(http); http->set_timeout(90); http->set_body_size_limit(1024 * 1024); http->set_max_redirects(0); http->connect("request_completed", callable_mp(this, &GameTorkAIPanel::response));
