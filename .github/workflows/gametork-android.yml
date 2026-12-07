@@ -1,0 +1,78 @@
+name: GameTork Engine Android
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/gametork-android.yml'
+      - 'gametork/**'
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Checkout exact Godot base
+        uses: actions/checkout@v4
+        with:
+          repository: godotengine/godot
+          ref: 7d602a10ada46d95e4f2febb7fc374fcacc4eeb8
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install build dependencies
+        run: |
+          python -m pip install 'scons==4.11.1' zstandard
+          sdkmanager 'platforms;android-36' 'build-tools;36.1.0' 'ndk;29.0.14206865'
+      - name: Apply GameTork changes
+        working-directory: engine
+        shell: bash
+        run: |
+          cp ../gametork/gametork_ai_panel.h editor/
+          python - <<'PYCODE'
+          from pathlib import Path
+          def patch(file, old, new):
+              p = Path(file)
+              data = p.read_text()
+              assert data.count(old) == 1, (file, old, data.count(old))
+              p.write_text(data.replace(old, new, 1))
+          patch('version.py', 'name = "Godot Engine"', 'name = "GameTork Engine"')
+          patch('platform/android/java/editor/build.gradle', 'applicationId "org.godotengine.editor.v4"', 'applicationId "com.gametork.engine"')
+          patch('platform/android/java/editor/build.gradle', 'editorAppName: "Godot Engine 4"', 'editorAppName: "GameTork Engine"')
+          patch('editor/editor_node.cpp', '#include "editor_node.h"', '#include "editor_node.h"\n#include "editor/gametork_ai_panel.h"')
+          patch('editor/editor_node.cpp', 'add_editor_plugin(memnew(ScriptEditorPlugin));', 'add_editor_plugin(memnew(ScriptEditorPlugin));\n\tEditorNode::get_bottom_panel()->add_item("GameTork AI", memnew(GameTorkAIPanel));')
+          PYCODE
+      - name: Compile ARM64 editor
+        working-directory: engine
+        run: |
+          scons platform=android target=editor arch=arm64 production=yes module_text_server_fb_enabled=yes accesskit=no swappy=no -j2
+      - name: Assemble Android APK
+        working-directory: engine/platform/android/java
+        run: |
+          chmod +x gradlew
+          ./gradlew generateGodotEditor --no-daemon
+      - name: Collect APK and licenses
+        run: |
+          mkdir -p output
+          find engine/bin/android_editor_builds -name '*.apk' -print
+          apk=$(find engine/bin/android_editor_builds -name '*release*.apk' | head -n 1)
+          if [ -z "$apk" ]; then apk=$(find engine/bin/android_editor_builds -name '*.apk' | head -n 1); fi
+          test -n "$apk"
+          cp "$apk" output/GameTork-Engine.apk
+          cp engine/LICENSE.txt output/Godot-LICENSE.txt
+          cp engine/COPYRIGHT.txt output/Godot-COPYRIGHT.txt
+          cp engine/AUTHORS.md output/Godot-AUTHORS.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GameTork-Engine-Android
+          path: output/
+          if-no-files-found: error
