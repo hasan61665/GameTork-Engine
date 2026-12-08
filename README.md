@@ -1,2 +1,2 @@
-# GameTork-Engine
-Sadece oyun motoru geliştirme 
+# Tork Oyun Dönüştürücü
+Deneysel Android sohbet arayüzü. Gerçek Godot 4.5.1 Linux ARM64 editörü Termux/PRoot Debian üzerinden indirilip çalıştırılır. Bağımsız Android motor entegrasyonu değildir. Web için Compatibility renderer gerekir; APK için ARM64 uyumlu SDK ve JDK ayrıca gerekir. Proje geçici kopyada işlenir. Güvenilir kaynakları kullanın. İlk kurulum: Termux açın; termux-setup-storage; mkdir -p ~/.termux; echo allow-external-apps=true >> ~/.termux/termux.properties; termux-reload-settings. Download/TorkConverter klasörünü oluşturun ve uygulamada seçin. Kurulum internet gerektirir. Cihaz testleri yapılmamıştır.
