@@ -1,4 +1,4 @@
-name: GameTork Engine Android
+name: GameTork Engine Godot Edition
 on:
   workflow_dispatch:
   push:
@@ -7,6 +7,9 @@ on:
       - 'gametork/**'
 permissions:
   contents: read
+concurrency:
+  group: gametork-native-android
+  cancel-in-progress: true
 jobs:
   android:
     runs-on: ubuntu-24.04
@@ -53,7 +56,37 @@ jobs:
           patch('platform/android/java/editor/build.gradle', 'applicationId "org.godotengine.editor.v4"', 'applicationId "com.gametork.engine"')
           patch('platform/android/java/editor/build.gradle', 'editorAppName: "Godot Engine 4"', 'editorAppName: "GameTork Engine"')
           patch('editor/editor_node.cpp', '#include "editor_node.h"', '#include "editor_node.h"\n#include "editor/gametork_ai_panel.h"')
-          patch('editor/editor_node.cpp', 'add_editor_plugin(memnew(ScriptEditorPlugin));', 'add_editor_plugin(memnew(ScriptEditorPlugin));\n\tEditorNode::get_bottom_panel()->add_item("GameTork AI", memnew(GameTorkAIPanel));')
+          # All primary Android workspace docks default to the left; 2D/3D remains on the right.
+          patch('editor/editor_node.cpp', 'editor_dock_manager->add_dock(InspectorDock::get_singleton());', 'InspectorDock::get_singleton()->set_default_slot(EditorDock::DOCK_SLOT_LEFT_UR);\n\teditor_dock_manager->add_dock(InspectorDock::get_singleton());')
+          patch('editor/editor_node.cpp', 'editor_dock_manager->add_dock(SignalsDock::get_singleton());', 'SignalsDock::get_singleton()->set_default_slot(EditorDock::DOCK_SLOT_LEFT_UR);\n\teditor_dock_manager->add_dock(SignalsDock::get_singleton());')
+          patch('editor/editor_node.cpp', 'editor_dock_manager->add_dock(GroupsDock::get_singleton());', 'GroupsDock::get_singleton()->set_default_slot(EditorDock::DOCK_SLOT_LEFT_UR);\n\teditor_dock_manager->add_dock(GroupsDock::get_singleton());')
+          patch('editor/editor_node.cpp', '#include "editor/gametork_ai_panel.h"', '#include "editor/gametork_ai_panel.h"\n#include "scene/gui/scroll_container.h"')
+          patch('editor/editor_node.cpp', 'editor_dock_manager->add_dock(history_dock);', '''editor_dock_manager->add_dock(history_dock);
+          	EditorDock *gametork_dock = memnew(EditorDock);
+          	gametork_dock->set_name("GameTorkAI");
+          	gametork_dock->set_title("GameTork AI");
+          	gametork_dock->set_layout_key("GameTorkAI");
+          	gametork_dock->set_default_slot(EditorDock::DOCK_SLOT_LEFT_UR);
+          	ScrollContainer *gametork_scroll = memnew(ScrollContainer);
+          	gametork_scroll->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+          	gametork_scroll->set_v_size_flags(Control::SIZE_EXPAND_FILL);
+          	gametork_scroll->set_follow_focus(true);
+          	gametork_dock->add_child(gametork_scroll);
+          	GameTorkAIPanel *gametork_panel = memnew(GameTorkAIPanel);
+          	gametork_panel->set_h_size_flags(Control::SIZE_EXPAND_FILL);
+          	gametork_scroll->add_child(gametork_panel);
+          	editor_dock_manager->add_dock(gametork_dock);''')
+          patch('platform/android/java/editor/src/main/AndroidManifest.xml', 'android:screenOrientation="user">', 'android:screenOrientation="landscape">')
+          patch('platform/android/java/editor/src/main/java/org/godotengine/editor/BaseGodotEditor.kt', 'requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR', 'requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE')
+          # Make the panel narrow and vertically scrollable on phones.
+          panel = Path('editor/gametork_ai_panel.h')
+          data = panel.read_text()
+          data = data.replace('set_custom_minimum_size(Size2(0, 230));', 'set_custom_minimum_size(Size2(0, 0));')
+          data = data.replace('HBoxContainer *', 'VBoxContainer *').replace('memnew(HBoxContainer)', 'memnew(VBoxContainer)')
+          data = data.replace('add_child(notice);', 'notice->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART); add_child(notice);')
+          data = data.replace('add_child(model);', 'model->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART); add_child(model);')
+          data = data.replace('key->get_text().strip_edges().is_empty() || prompt->get_text()', 'verified_key.is_empty() || prompt->get_text()')
+          panel.write_text(data)
           PYCODE
       - name: Compile ARM64 editor
         working-directory: engine
@@ -77,6 +110,6 @@ jobs:
           cp engine/AUTHORS.md output/Godot-AUTHORS.md
       - uses: actions/upload-artifact@v4
         with:
-          name: GameTork-Engine-Android
+          name: GameTork-Engine-Godot-Android
           path: output/
           if-no-files-found: error
