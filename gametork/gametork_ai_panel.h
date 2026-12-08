@@ -1,6 +1,10 @@
 // GameTork experimental AI panel. Godot license notices remain intact.
 #pragma once
 #include "core/io/json.h"
+#include "core/io/zip_io.h"
+#include "core/io/dir_access.h"
+#include "core/os/os.h"
+#include "scene/gui/file_dialog.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "editor/editor_node.h"
@@ -14,6 +18,83 @@
 #include "scene/main/http_request.h"
 
 class GameTorkAIPanel : public VBoxContainer {
+    FileDialog *recovery_file = nullptr;
+    FileDialog *recovery_folder = nullptr;
+    String recovery_apk;
+    void choose_recovery_apk() {
+        recovery_file->popup_centered_ratio(0.85);
+    }
+    void recovery_selected(const String &path) {
+        recovery_apk = path;
+        recovery_folder->popup_centered_ratio(0.85);
+    }
+    bool safe_relative(const String &path) const {
+        if (path.is_empty() || path.begins_with("/") || path.contains("\\") || path.contains(":")) return false;
+        for (const String &part : path.split("/")) {
+            if (part.is_empty() || part == "." || part == "..") return false;
+        }
+        return true;
+    }
+    void extract_recovery(const String &folder) {
+        // Only extract assets; never load or execute recovered content in the current editor.
+        if (recovery_apk.is_empty()) return;
+        Ref<FileAccess> archive;
+        zlib_filefunc_def io = zipio_create_io(&archive);
+        unzFile z = unzOpen2(recovery_apk.utf8().get_data(), &io);
+        if (!z) { output->set_text("APK okunamadi."); return; }
+        String dest = folder.path_join("GameTork-Kurtarma-" + itos(OS::get_singleton()->get_ticks_usec()));
+        if (DirAccess::dir_exists_absolute(dest) || DirAccess::make_dir_recursive_absolute(dest) != OK) {
+            unzClose(z); output->set_text("Yeni kurtarma klasoru olusturulamadi."); return;
+        }
+        int count = 0, skipped = 0, failed = 0, visited = 0;
+        uint64_t total = 0;
+        const uint64_t max_total = uint64_t(1024) * 1024 * 1024;
+        const uint64_t max_file = uint64_t(256) * 1024 * 1024;
+        Vector<uint8_t> chunk;
+        chunk.resize(65536);
+        int status = unzGoToFirstFile(z);
+        while (status == UNZ_OK && visited++ < 20000) {
+            unz_file_info64 info;
+            String entry;
+            if (godot_unzip_get_current_file_info(z, info, entry) != UNZ_OK) { failed++; break; }
+            if (!entry.begins_with("assets/") || entry.ends_with("/")) { status = unzGoToNextFile(z); continue; }
+            String rel = entry.trim_prefix("assets/");
+            if (!safe_relative(rel) || info.uncompressed_size > max_file || info.uncompressed_size > max_total - total || (info.flag & 1)) {
+                skipped++; status = unzGoToNextFile(z); continue;
+            }
+            String target = dest.path_join(rel);
+            if (FileAccess::exists(target) || DirAccess::make_dir_recursive_absolute(target.get_base_dir()) != OK || unzOpenCurrentFile(z) != UNZ_OK) {
+                failed++; status = unzGoToNextFile(z); continue;
+            }
+            Ref<FileAccess> out = FileAccess::open(target, FileAccess::WRITE);
+            bool ok = out.is_valid();
+            uint64_t written = 0;
+            while (ok) {
+                int n = unzReadCurrentFile(z, chunk.ptrw(), chunk.size());
+                if (n < 0) { ok = false; break; }
+                if (n == 0) break;
+                if (uint64_t(n) > info.uncompressed_size - written || !out->store_buffer(chunk.ptr(), n)) { ok = false; break; }
+                written += n;
+            }
+            if (unzCloseCurrentFile(z) != UNZ_OK || written != info.uncompressed_size) ok = false;
+            out.unref();
+            if (ok) { count++; total += written; }
+            else { failed++; DirAccess::remove_absolute(target); }
+            status = unzGoToNextFile(z);
+        }
+        unzClose(z);
+        bool source = FileAccess::exists(dest.path_join("project.godot"));
+        bool binary = FileAccess::exists(dest.path_join("project.binary"));
+        String report = "APK kurtarma (dosya cikarma)\nKlasor: " + dest + "\nCikarilan: " + itos(count) + "\nAtlanan: " + itos(skipped) + "\nHatali: " + itos(failed);
+        if (visited >= 20000) report += "\nDosya sinirina ulasildi.";
+        if (source) report += "\nproject.godot bulundu. Dosyalari incele; proje yoneticisinden elle ice aktar.";
+        else if (binary) report += "\nDerlenmis project.binary bulundu. Tam kaynak kurtarma icin GDRE gerekir.";
+        else report += "\nKaynak proje bulunamadi. PCK, derlenmis veya sifreli kaynaklar GDRE incelemesi gerektirebilir.";
+        report += "\nDosyalar otomatik calistirilmadi. Yalnizca kendi veya izinli APK'larini kullan.";
+        Ref<FileAccess> log = FileAccess::open(dest.path_join("GameTork-kurtarma-raporu.txt"), FileAccess::WRITE);
+        if (log.is_valid()) log->store_string(report);
+        output->set_text(report);
+    }
     LineEdit *key = nullptr;
     LineEdit *free_key = nullptr;
     Label *model = nullptr;
@@ -336,6 +417,23 @@ class GameTorkAIPanel : public VBoxContainer {
 public:
     GameTorkAIPanel() {
         set_custom_minimum_size(Size2(0, 230));
+        Button *recover = memnew(Button);
+        recover->set_text("APK'dan proje kurtar (dosya cikarma)");
+        add_child(recover);
+        recover->connect("pressed", callable_mp(this, &GameTorkAIPanel::choose_recovery_apk));
+        recovery_file = memnew(FileDialog);
+        recovery_file->set_title("Kendi veya izinli Godot APK dosyani sec");
+        recovery_file->set_access(FileDialog::ACCESS_FILESYSTEM);
+        recovery_file->set_file_mode(FileDialog::FILE_MODE_OPEN_FILE);
+        recovery_file->add_filter("*.apk", "Android APK");
+        add_child(recovery_file);
+        recovery_file->connect("file_selected", callable_mp(this, &GameTorkAIPanel::recovery_selected));
+        recovery_folder = memnew(FileDialog);
+        recovery_folder->set_title("Kurtarma klasorunun olusturulacagi konumu sec");
+        recovery_folder->set_access(FileDialog::ACCESS_FILESYSTEM);
+        recovery_folder->set_file_mode(FileDialog::FILE_MODE_OPEN_DIR);
+        add_child(recovery_folder);
+        recovery_folder->connect("dir_selected", callable_mp(this, &GameTorkAIPanel::extract_recovery));
         Label *notice = memnew(Label); notice->set_text("GameTork AI | Komut ve sahne ozeti secilen saglayiciya gonderilir. Anahtar oturumluk."); add_child(notice);
         HBoxContainer *settings = memnew(HBoxContainer); add_child(settings);
         key = memnew(LineEdit); key->set_secret(true); key->set_placeholder("Guclu model API key"); key->set_h_size_flags(Control::SIZE_EXPAND_FILL); settings->add_child(key);
