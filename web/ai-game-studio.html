@@ -89,7 +89,7 @@ function ensureAndroidTextureCompression(projectText){
  else lines.push('','[rendering]',key+'true');
  return lines.join(nl);
 }
-function makeAndroidPreset(slug,title){')+'=.*
+function makeAndroidPreset(slug,title){
  const pkg='com.gametork.'+slug.replace(/-/g,'').slice(0,24);
  const safeTitle=String(title||'GameTork Game').replace(/["\\\\]/g,'').slice(0,40);
  return [
