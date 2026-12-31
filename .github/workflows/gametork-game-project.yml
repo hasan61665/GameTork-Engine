@@ -121,8 +121,29 @@ jobs:
           godot --headless --editor --path "$PROJECT_PATH" --quit
           test -f "$PROJECT_PATH/project.godot"
 
+      - name: Create temporary Android debug keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/gametork-debug.keystore" \
+            -storepass android -alias androiddebugkey -keypass android \
+            -dname "CN=Android Debug,O=GameTork,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
+          test -s "$RUNNER_TEMP/gametork-debug.keystore"
+
+      - name: Smoke-test game runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          godot --headless --path "$PROJECT_PATH" --quit-after 2
+
       - name: Export Android debug APK
         shell: bash
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ runner.temp }}/gametork-debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
         run: |
           set -euo pipefail
           mkdir -p output
