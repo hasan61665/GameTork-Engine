@@ -25,6 +25,8 @@ jobs:
   build-glb:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      WGPU_HOME: ${{ runner.temp }}/wgpu-29
     steps:
       - name: Checkout GameTork project
         uses: actions/checkout@v4
@@ -50,6 +52,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang curl unzip git pkg-config libwayland-dev libxcb1-dev libxkbcommon-dev libfontconfig1-dev libharfbuzz-dev libfreetype-dev libfribidi-dev libicu-dev libglu1-mesa-dev libcairo2-dev libpng-dev zlib1g-dev libvulkan-dev glslc ffmpeg
+
+      - name: Install wgpu-native
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$WGPU_HOME"
+          curl -L --fail https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip -o /tmp/wgpu.zip
+          unzip -q /tmp/wgpu.zip -d "$WGPU_HOME"
+          echo "WGPU_HOME=$WGPU_HOME" >> "$GITHUB_ENV"
 
       - name: Install pinned Blood toolchain
         working-directory: _bloodshot
