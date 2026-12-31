@@ -49,10 +49,10 @@ jobs:
             else
               changed_files="$(git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA")"
             fi
-            mapfile -t roots < <(printf '%s\\n' "$changed_files" | awk -F/ '$1 == "projects" && NF >= 3 { print $1 "/" $2 }' | sort -u)
+            mapfile -t roots < <(awk -F/ '$1 == "projects" && NF >= 3 { print $1 "/" $2 }' <<< "$changed_files" | sort -u)
             if [[ "${#roots[@]}" -ne 1 ]]; then
               echo "::error::A build must change files in exactly one projects/<game-name>/ folder."
-              printf 'Detected: %s\\n' "${roots[*]}"
+              printf 'Detected: %s\n' "${roots[*]}"
               exit 1
             fi
             project_path="${roots[0]}"
