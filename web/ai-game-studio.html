@@ -81,7 +81,17 @@ async function generateFilesWithModel(model,prompt,concept){
 }
 function makeAndroidPreset(slug,title){
  const pkg='com.gametork.'+slug.replace(/-/g,'').slice(0,24);
- return '[preset.0]\\nname="Android"\\nplatform="Android"\\nrunnable=true\\ndedicated_server=false\\ncustom_features=""\\nexport_filter="all_resources"\\ninclude_filter=""\\nexclude_filter=""\\nexport_path=""\\n\\n[preset.0.options]\\ncustom_template/debug=""\\ncustom_template/release=""\\npackage/unique_name="'+pkg+'"\\npackage/name="'+title.replace(/["\\\\]/g,'').slice(0,40)+'"\\npackage/signed=true\\npackage/app_category=2\\nversion/code=1\\nversion/name="1.0"\\narchitectures/armeabi-v7a=false\\narchitectures/arm64-v8a=true\\narchitectures/x86=false\\narchitectures/x86_64=false\\nkeystore/debug=""\\nkeystore/debug_user=""\\nkeystore/debug_password=""\\nkeystore/release=""\\nkeystore/release_user=""\\nkeystore/release_password=""\\n';
+ const safeTitle=String(title||'GameTork Game').replace(/["\\\\]/g,'').slice(0,40);
+ return [
+  '[preset.0]','',
+  'name="Android"','platform="Android"','runnable=true','dedicated_server=false',
+  'custom_features=""','export_filter="all_resources"','include_filter=""','exclude_filter=""','export_path=" "','',
+  '[preset.0.options]','custom_template/debug=""','custom_template/release=""',
+  'package/unique_name="'+pkg+'"','package/name="'+safeTitle+'"','package/signed=true','package/app_category=2',
+  'version/code=1','version/name="1.0"','architectures/armeabi-v7a=false','architectures/arm64-v8a=true',
+  'architectures/x86=false','architectures/x86_64=false','keystore/debug=""','keystore/debug_user=""',
+  'keystore/debug_password=""','keystore/release=""','keystore/release_user=""','keystore/release_password=""'
+ ].join('\\n')+'\\n';
 }
 async function commitGodotProject(files,title){
  const cfg=repoConfig();const slug=(title||'gametork-game').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,32)||'gametork-game';
@@ -90,7 +100,7 @@ async function commitGodotProject(files,title){
  const parentSha=ref.object.sha;const parent=await githubApi('/repos/'+cfg.repo+'/git/commits/'+parentSha);
  let projectPath='projects/'+slug;let suffix=1;
  while(true){try{await githubApi('/repos/'+cfg.repo+'/contents/'+projectPath+'/project.godot?ref='+encodeURIComponent(cfg.branch));suffix++;projectPath='projects/'+slug+'-'+suffix;if(suffix>20)throw Error('Bu oyun adı için boş proje klasörü bulunamadı.')}catch(e){if(e.status===404)break;throw e}}
- const finalFiles=files.slice();finalFiles.push({path:'export_presets.cfg',content:makeAndroidPreset(slug,title||'GameTork Game')});
+ const finalFiles=files.filter(x=>x.path!=='export_presets.cfg'&&x.path!=='README.md');finalFiles.push({path:'export_presets.cfg',content:makeAndroidPreset(slug,title||'GameTork Game')});
  finalFiles.push({path:'README.md',content:'# '+(title||'GameTork Game')+'\\n\\nGameTork AI tarafından Godot 4.4.1 için oluşturuldu. Android APK derlemesi GitHub Actions üzerinden yapılır.\\n'});
  const blobs=await Promise.all(finalFiles.map(async file=>{const b=await githubApi('/repos/'+cfg.repo+'/git/blobs','POST',{content:file.content,encoding:'utf-8'});return{path:projectPath+'/'+file.path,mode:'100644',type:'blob',sha:b.sha}}));
  const tree=await githubApi('/repos/'+cfg.repo+'/git/trees','POST',{base_tree:parent.tree.sha,tree:blobs});
@@ -106,7 +116,7 @@ async function generateGodotProject(prompt,concept){
   for(const model of models){try{setStatus('Proje kodu oluşturuluyor: '+model);const raw=await generateFilesWithModel(model,prompt,concept);const parsed=parseModelJson(raw);if(!Array.isArray(parsed.files))throw Error('Model files listesi döndürmedi.');const files=parsed.files.filter(x=>x&&typeof x.path==='string'&&typeof x.content==='string');if(files.length<3||files.length>20)throw Error('Proje dosyası sayısı geçersiz: '+files.length);const seen=new Set();let total=0;for(const file of files){if(file.path.startsWith('/')||file.path.includes('..')||file.path.includes('\\')||! /^[A-Za-z0-9_./-]+$/.test(file.path)||seen.has(file.path))throw Error('Güvenli olmayan veya tekrarlanan dosya yolu: '+file.path);seen.add(file.path);total+=file.content.length}if(total>700000)throw Error('Üretilen proje 700 KB sınırını aşıyor.');for(const required of ['project.godot','Main.tscn','main.gd'])if(!seen.has(required))throw Error('Zorunlu dosya eksik: '+required);generated=files;used=model;break}catch(e){if(!isLimit(e)&&! /JSON|files|dosya|yolu|sınır|sayi|sayısı/i.test(e.message))throw e;setStatus(model+' başarısız; sıradaki model deneniyor…',true)}}
   if(!generated)throw Error('Hiçbir model geçerli Godot dosya paketi üretemedi.');
   removeTyping();addTyping('Dosyalar GitHub deposuna kaydediliyor…');const result=await commitGodotProject(generated,concept.title||'GameTork Game');removeTyping();
-  const m=document.createElement('div');m.className='message';const c=document.createElement('article');c.className='gamecard';const h=document.createElement('h2');h.textContent='Godot projesi GitHub’a kaydedildi';const p=document.createElement('p');p.className='details';p.textContent='Model: '+used+' · Dal: '+result.branch+' · Klasör: '+result.path+' · Dosya: '+result.files.length+' · Commit: '+result.sha.slice(0,7);const list=document.createElement('pre');list.style.whiteSpace='pre-wrap';list.textContent=result.files.join('\\n');const a=document.createElement('a');a.href=result.actions;a.textContent='GitHub Actions: APK derleme durumunu aç';a.style.color='#6edce8';a.style.display='block';a.style.marginTop='14px';a.target='_blank';a.rel='noopener';c.append(h,p,list,a);m.append(c);feed.append(m);feed.scrollTop=feed.scrollHeight;setStatus('Proje dosyaları gönderildi. GitHub Actions push tetiklemesiyle APK derlemesi başlayacak.');
+  const m=document.createElement('div');m.className='message';const c=document.createElement('article');c.className='gamecard';const h=document.createElement('h2');h.textContent='Godot projesi GitHub’a kaydedildi';const p=document.createElement('p');p.className='details';p.textContent='Model: '+used+' · Dal: '+result.branch+' · Klasör: '+result.path+' · Dosya: '+result.files.length+' · Commit: '+result.sha.slice(0,7);const list=document.createElement('pre');list.style.whiteSpace='pre-wrap';list.textContent=result.files.join('\\n');const a=document.createElement('a');a.href=result.actions;a.textContent='GitHub Actions: APK derleme durumunu aç';a.style.color='#6edce8';a.style.display='block';a.style.marginTop='14px';a.target='_self';c.append(h,p,list,a);m.append(c);feed.append(m);feed.scrollTop=feed.scrollHeight;setStatus('Proje dosyaları gönderildi. GitHub Actions push tetiklemesiyle APK derlemesi başlayacak.');
  }catch(e){removeTyping();let m=document.createElement('div');m.className='message';let p=document.createElement('p');p.className='intro error';p.textContent='Godot proje üretimi tamamlanamadı: '+e.message;m.append(p);feed.append(m);setStatus('Proje üretimi başarısız',true)}finally{busy=false;$('send').disabled=false}
 }
 
