@@ -126,7 +126,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p output
-          godot --headless --path "$PROJECT_PATH" --export-debug "Android" output/GameTork-Game-debug.apk
+          godot --verbose --headless --path "$PROJECT_PATH" --export-debug "Android" output/GameTork-Game-debug.apk
           test -s output/GameTork-Game-debug.apk
           unzip -t output/GameTork-Game-debug.apk >/dev/null
           echo "APK size: $(du -h output/GameTork-Game-debug.apk | cut -f1)"
