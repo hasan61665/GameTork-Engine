@@ -1,0 +1,169 @@
+name: GameTork AI - Godot Game APK
+on:
+  workflow_dispatch:
+    inputs:
+      project_path:
+        description: "Godot project folder (for example projects/my-game)"
+        required: true
+        default: "projects/demo"
+        type: string
+  push:
+    paths:
+      - "projects/**"
+  pull_request:
+    paths:
+      - "projects/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gametork-game-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  export-android:
+    name: Godot Android APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GODOT_VERSION: "4.4.1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve project path
+        shell: bash
+        env:
+          REQUESTED_PROJECT_PATH: ${{ inputs.project_path }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            project_path="$REQUESTED_PROJECT_PATH"
+          else
+            if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+              changed_files="$(git diff --name-only "origin/$GITHUB_BASE_REF...$GITHUB_SHA")"
+            else
+              changed_files="$(git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA")"
+            fi
+            mapfile -t roots < <(awk -F/ '$1 == "projects" && NF >= 3 { print $1 "/" $2 }' <<< "$changed_files" | sort -u)
+            if [[ "${#roots[@]}" -ne 1 ]]; then
+              echo "::error::A build must change files in exactly one projects/<game-name>/ folder."
+              printf 'Detected: %s\n' "${roots[*]}"
+              exit 1
+            fi
+            project_path="${roots[0]}"
+          fi
+          case "$project_path" in
+            projects/*) ;;
+            *) echo "::error::Project path must be inside projects/"; exit 1 ;;
+          esac
+          if [[ "$project_path" == *".."* ]]; then
+            echo "::error::Invalid project path"
+            exit 1
+          fi
+          echo "PROJECT_PATH=$project_path" >> "$GITHUB_ENV"
+          echo "Resolved Godot project: $project_path"
+
+      - name: Validate project
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f "$PROJECT_PATH/project.godot" || {
+            echo "::error::Godot project not found: $PROJECT_PATH/project.godot"
+            exit 1
+          }
+          test -f "$PROJECT_PATH/export_presets.cfg" || {
+            echo "::error::Missing export_presets.cfg. An Android preset named Android is required."
+            exit 1
+          }
+          grep -q 'name="Android"' "$PROJECT_PATH/export_presets.cfg" || {
+            echo "::error::Android export preset is missing."
+            exit 1
+          }
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-34 build-tools;34.0.0 cmdline-tools;latest cmake;3.10.2.4988404 ndk;23.2.8568313"
+
+      - name: Configure Godot Android SDK paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.config/godot"
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+
+      - name: Install Godot and Android export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin" "$HOME/.local/share/godot/export_templates/$GODOT_VERSION.stable"
+          curl -L --fail "https://github.com/godotengine/godot/releases/download/$GODOT_VERSION-stable/Godot_v$GODOT_VERSION-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          install "/tmp/godot/Godot_v$GODOT_VERSION-stable_linux.x86_64" "$HOME/.local/bin/godot"
+          curl -L --fail "https://github.com/godotengine/godot/releases/download/$GODOT_VERSION-stable/Godot_v$GODOT_VERSION-stable_export_templates.tpz" -o /tmp/templates.tpz
+          unzip -q /tmp/templates.tpz -d /tmp/godot-templates
+          cp -R /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/$GODOT_VERSION.stable/"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          godot --version
+
+      - name: Import and validate Godot project
+        shell: bash
+        run: |
+          set -euo pipefail
+          godot --headless --editor --path "$PROJECT_PATH" --quit
+          test -f "$PROJECT_PATH/project.godot"
+
+      - name: Create temporary Android debug keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+          keytool -genkeypair -v \
+            -keystore "$RUNNER_TEMP/gametork-debug.keystore" \
+            -storepass android -alias androiddebugkey -keypass android \
+            -dname "CN=Android Debug,O=GameTork,C=US" \
+            -keyalg RSA -keysize 2048 -validity 10000
+          test -s "$RUNNER_TEMP/gametork-debug.keystore"
+
+      - name: Smoke-test game runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          godot --headless --path "$PROJECT_PATH" --quit-after 2
+
+      - name: Export Android debug APK
+        shell: bash
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ runner.temp }}/gametork-debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          godot --verbose --headless --path "$PROJECT_PATH" --export-debug "Android" "$GITHUB_WORKSPACE/output/GameTork-Game-debug.apk"
+          test -s output/GameTork-Game-debug.apk
+          unzip -t output/GameTork-Game-debug.apk >/dev/null
+          echo "APK size: $(du -h output/GameTork-Game-debug.apk | cut -f1)"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameTork-Game-Android-APK
+          path: output/GameTork-Game-debug.apk
+          if-no-files-found: error
+          retention-days: 14

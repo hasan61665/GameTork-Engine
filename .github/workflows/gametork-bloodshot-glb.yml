@@ -1,0 +1,117 @@
+name: GameTork Bloodshot GLB Asset Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      bloodshot_source:
+        description: "Repo icindeki .blood film dosyasi (orn. projects/assets/car.blood)"
+        required: true
+        type: string
+      asset_name:
+        description: "GLB cikti adi (ASCII, kucuk harf)"
+        required: true
+        default: "gametork-asset"
+        type: string
+      frame:
+        description: "Disari aktarilacak kare (orn. f0)"
+        required: true
+        default: "f0"
+        type: string
+
+  push:
+    paths:
+      - "projects/**/*.blood"
+      - ".github/workflows/gametork-bloodshot-glb.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  manual-only-notice:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Explain manual-only behavior
+        run: echo "Bloodshot GLB export is experimental and runs only when manually dispatched with a .blood source file."
+
+  build-glb:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      WGPU_HOME: ${{ runner.temp }}/wgpu-29
+    steps:
+      - name: Checkout GameTork project
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate input
+        shell: bash
+        env:
+          BLOODSHOT_SOURCE: ${{ inputs.bloodshot_source }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+          FRAME: ${{ inputs.frame }}
+        run: |
+          set -euo pipefail
+          [[ "$ASSET_NAME" =~ ^[a-z0-9_-]+$ ]] || { echo "::error::Invalid asset_name"; exit 1; }
+          [[ "$FRAME" =~ ^f[0-9]+$ ]] || { echo "::error::Frame must look like f0 or f12"; exit 1; }
+          [[ "$BLOODSHOT_SOURCE" == projects/* ]] || { echo "::error::Source must be under projects/"; exit 1; }
+          [[ "$BLOODSHOT_SOURCE" != *".."* ]] || { echo "::error::Invalid source path"; exit 1; }
+          [[ "$BLOODSHOT_SOURCE" == *.blood ]] || { echo "::error::Source must be a .blood file"; exit 1; }
+          test -f "$BLOODSHOT_SOURCE"
+
+      - name: Checkout Bloodshot
+        uses: actions/checkout@v4
+        with:
+          repository: anomalyco/bloodshot
+          path: _bloodshot
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld cmake ninja-build curl unzip git pkg-config libssl-dev libwayland-dev libxcb1-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-xinput-dev libxkbcommon-dev libfontconfig1-dev libharfbuzz-dev libfreetype-dev libfribidi-dev libicu-dev libglu1-mesa-dev libcairo2-dev libpng-dev zlib1g-dev libvulkan-dev glslc ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev
+
+      - name: Install wgpu-native
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$WGPU_HOME"
+          curl -L --fail https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip -o /tmp/wgpu.zip
+          unzip -q /tmp/wgpu.zip -d "$WGPU_HOME"
+          echo "WGPU_HOME=$WGPU_HOME" >> "$GITHUB_ENV"
+
+      - name: Install pinned Blood toolchain
+        working-directory: _bloodshot
+        run: ./scripts/bloodshot setup
+
+      - name: Compile and export GLB
+        shell: bash
+        env:
+          BLOODSHOT_SOURCE: ${{ inputs.bloodshot_source }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+          FRAME: ${{ inputs.frame }}
+        run: |
+          set -euo pipefail
+          mkdir -p "_bloodshot/src/examples/studies" output
+          cp "$BLOODSHOT_SOURCE" "_bloodshot/src/examples/studies/$ASSET_NAME.blood"
+          cd _bloodshot
+          ./scripts/bloodshot build "$ASSET_NAME"
+          "target/$ASSET_NAME" --export-glb "../output/$ASSET_NAME.glb" --at "$FRAME"
+          test -s "../output/$ASSET_NAME.glb"
+          cd ..
+          python3 - <<'PY'
+          import json, os
+          with open("output/asset-manifest.json", "w", encoding="utf-8") as stream:
+              json.dump({"asset": os.environ["ASSET_NAME"] + ".glb", "format": "glb", "source": os.environ["BLOODSHOT_SOURCE"], "frame": os.environ["FRAME"]}, stream)
+              stream.write(chr(10))
+          PY
+
+      - name: Upload Bloodshot GLB
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameTork-Bloodshot-GLB
+          path: output/*
+          if-no-files-found: error
+          retention-days: 14

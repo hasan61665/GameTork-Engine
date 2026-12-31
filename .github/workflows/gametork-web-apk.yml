@@ -1,6 +1,10 @@
 name: GameTork Web Android APK
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'web/**'
+      - '.github/workflows/gametork-web-apk.yml'
   push:
     branches: [main]
     paths:
@@ -32,15 +36,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p android-web/app/src/main/{assets,java/com/gametork/webengine}
-          cp web/index.html android-web/app/src/main/assets/index.html
+          cp web/ai-game-studio.html android-web/app/src/main/assets/index.html
           python - <<'PY'
           from pathlib import Path
           p = Path('android-web/app/src/main/assets/index.html')
           s = p.read_text(encoding='utf-8')
-          old = 'function download(name,text,type){'
-          assert s.count(old) == 1
           s = s.replace('<html lang="tr">', '<html lang="tr" data-native="true">', 1)
-          p.write_text(s.replace(old,old+'if(window.GameTorkAndroid){window.GameTorkAndroid.save(String(name),String(text),String(type));return;}',1),encoding='utf-8')
+          p.write_text(s, encoding='utf-8')
           PY
           cat > android-web/settings.gradle <<'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
@@ -82,7 +84,7 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET"/>
               <application android:label="GameTork Engine" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false" android:hardwareAccelerated="true">
-                  <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="landscape" android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize">
+                  <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="portrait" android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
                           <category android:name="android.intent.category.LAUNCHER"/>
@@ -178,9 +180,18 @@ jobs:
                           return loader.shouldInterceptRequest(req.getUrl());
                       }
                       @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
-                          return !HOME.equals(req.getUrl().toString());
+                          String url = req.getUrl().toString();
+                          if (url.startsWith("https://github.com/")) {
+                              try { startActivity(new Intent(Intent.ACTION_VIEW, req.getUrl())); } catch (Exception ignored) {}
+                              return true;
+                          }
+                          return !HOME.equals(url);
                       }
                       @Override public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                          if (url.startsWith("https://github.com/")) {
+                              try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) {}
+                              return true;
+                          }
                           return !HOME.equals(url);
                       }
                   });
@@ -196,6 +207,73 @@ jobs:
                           return true;
                       }
                   });
+                  web.addJavascriptInterface(new Object() {
+                      private static final String KEY_ALIAS = "GameTorkApiKeyAES";
+                      private javax.crypto.SecretKey getKey() throws Exception {
+                          java.security.KeyStore ks = java.security.KeyStore.getInstance("AndroidKeyStore");
+                          ks.load(null);
+                          java.security.Key existing = ks.getKey(KEY_ALIAS, null);
+                          if (existing instanceof javax.crypto.SecretKey) return (javax.crypto.SecretKey) existing;
+                          javax.crypto.KeyGenerator gen = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+                          gen.init(new android.security.keystore.KeyGenParameterSpec.Builder(KEY_ALIAS, android.security.keystore.KeyProperties.PURPOSE_ENCRYPT | android.security.keystore.KeyProperties.PURPOSE_DECRYPT).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE).setRandomizedEncryptionRequired(true).build());
+                          return gen.generateKey();
+                      }
+                      @JavascriptInterface public boolean storeApiKey(String provider, String value) {
+                          try {
+                              if (value == null || value.length() < 8 || value.length() > 4096) return false;
+                              javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+                              cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, getKey());
+                              byte[] encrypted = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
+                              byte[] iv = cipher.getIV();
+                              byte[] payload = new byte[iv.length + encrypted.length];
+                              System.arraycopy(iv, 0, payload, 0, iv.length);
+                              System.arraycopy(encrypted, 0, payload, iv.length, encrypted.length);
+                              String encoded = android.util.Base64.encodeToString(payload, android.util.Base64.NO_WRAP);
+                              return getSharedPreferences("gametork_secure", MODE_PRIVATE).edit().putString("api_key", encoded).putString("provider", provider).commit();
+                          } catch (Exception e) { return false; }
+                      }
+                      @JavascriptInterface public String getApiProvider() { return getSharedPreferences("gametork_secure", MODE_PRIVATE).getString("provider", "gemini"); }
+                      @JavascriptInterface public String getApiKey() {
+                          try {
+                              String encoded = getSharedPreferences("gametork_secure", MODE_PRIVATE).getString("api_key", null);
+                              if (encoded == null) return null;
+                              byte[] payload = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP);
+                              if (payload.length < 29) return null;
+                              byte[] iv = java.util.Arrays.copyOfRange(payload, 0, 12);
+                              byte[] ciphertext = java.util.Arrays.copyOfRange(payload, 12, payload.length);
+                              javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+                              cipher.init(javax.crypto.Cipher.DECRYPT_MODE, getKey(), new javax.crypto.spec.GCMParameterSpec(128, iv));
+                              return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
+                          } catch (Exception e) { return null; }
+                      }
+                      @JavascriptInterface public boolean storeGitHubToken(String value) {
+                          try {
+                              if (value == null || value.length() < 20 || value.length() > 4096) return false;
+                              javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+                              cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, getKey());
+                              byte[] encrypted = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
+                              byte[] iv = cipher.getIV();
+                              byte[] payload = new byte[iv.length + encrypted.length];
+                              System.arraycopy(iv, 0, payload, 0, iv.length);
+                              System.arraycopy(encrypted, 0, payload, iv.length, encrypted.length);
+                              String encoded = android.util.Base64.encodeToString(payload, android.util.Base64.NO_WRAP);
+                              return getSharedPreferences("gametork_secure", MODE_PRIVATE).edit().putString("github_token", encoded).commit();
+                          } catch (Exception e) { return false; }
+                      }
+                      @JavascriptInterface public String getGitHubToken() {
+                          try {
+                              String encoded = getSharedPreferences("gametork_secure", MODE_PRIVATE).getString("github_token", null);
+                              if (encoded == null) return null;
+                              byte[] payload = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP);
+                              if (payload.length < 29) return null;
+                              byte[] iv = java.util.Arrays.copyOfRange(payload, 0, 12);
+                              byte[] ciphertext = java.util.Arrays.copyOfRange(payload, 12, payload.length);
+                              javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+                              cipher.init(javax.crypto.Cipher.DECRYPT_MODE, getKey(), new javax.crypto.spec.GCMParameterSpec(128, iv));
+                              return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
+                          } catch (Exception e) { return null; }
+                      }
+                  }, "GameTorkBridge");
                   web.addJavascriptInterface(new Object() {
                       @JavascriptInterface public void save(String name, String content, String mime) {
                           if (content == null || content.length() > 16000000) return;
