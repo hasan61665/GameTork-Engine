@@ -109,7 +109,7 @@ async function commitGodotProject(files,title){
  const ref=await githubApi('/repos/'+cfg.repo+'/git/ref/heads/'+branchPath);
  const parentSha=ref.object.sha;const parent=await githubApi('/repos/'+cfg.repo+'/git/commits/'+parentSha);
  let projectPath='projects/'+slug;let suffix=1;
- while(true){try{await githubApi('/repos/'+cfg.repo+'/contents/'+projectPath+'/project.godot?ref='+encodeURIComponent(cfg.branch));suffix++;projectPath='projects/'+slug+'-'+suffix;if(suffix>20)throw Error('Bu oyun adı için boş proje klasörü bulunamadı.')}catch(e){if(e.status===404)break;throw e}}
+ while(true){try{await githubApi('/repos/'+cfg.repo+'/contents/'+projectPath+'?ref='+encodeURIComponent(cfg.branch));suffix++;projectPath='projects/'+slug+'-'+suffix;if(suffix>20)throw Error('Bu oyun adı için boş proje klasörü bulunamadı.')}catch(e){if(e.status===404)break;throw e}}
  const finalFiles=files.filter(x=>x.path!=='export_presets.cfg'&&x.path!=='README.md').map(x=>x.path==='project.godot'?{...x,content:ensureAndroidTextureCompression(x.content)}:x);finalFiles.push({path:'export_presets.cfg',content:makeAndroidPreset(slug,title||'GameTork Game')});
  finalFiles.push({path:'README.md',content:'# '+(title||'GameTork Game')+'\n\nGameTork AI tarafından Godot 4.4.1 için oluşturuldu. Android APK derlemesi GitHub Actions üzerinden yapılır.\n'});
  const blobs=await Promise.all(finalFiles.map(async file=>{const b=await githubApi('/repos/'+cfg.repo+'/git/blobs','POST',{content:file.content,encoding:'utf-8'});return{path:projectPath+'/'+file.path,mode:'100644',type:'blob',sha:b.sha}}));
