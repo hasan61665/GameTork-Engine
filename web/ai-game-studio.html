@@ -17,7 +17,7 @@ const modelRanks={
  anthropic:['claude-opus-4-1','claude-sonnet-4-5','claude-sonnet-4','claude-haiku-4-5']
 };
 function setStatus(t,error=false){$('modelstate').textContent=t;$('modelstate').style.color=error?'#ff9b9b':'#aaa'}
-function secureStore(key){try{if(window.GameTorkBridge&&typeof window.GameTorkBridge.storeApiKey==='function')return window.GameTorkBridge.storeApiKey(key); }catch(e){}return false}
+function secureStore(key){try{if(window.GameTorkBridge&&typeof window.GameTorkBridge.storeApiKey==='function')return window.GameTorkBridge.storeApiKey(credentials.provider,key); }catch(e){}return false}
 function secureRead(){try{if(window.GameTorkBridge&&typeof window.GameTorkBridge.getApiKey==='function')return window.GameTorkBridge.getApiKey();}catch(e){}return null}
 function addUser(text){let m=document.createElement('div');m.className='message';let l=document.createElement('div');l.className='youlabel';l.textContent='Sen';let b=document.createElement('div');b.className='userbubble';b.textContent=text;m.append(l,b);feed.append(m);feed.scrollTop=feed.scrollHeight}
 function addTyping(text){let d=document.createElement('div');d.className='typing';d.id='typing';d.textContent='✦ '+text;feed.append(d);feed.scrollTop=feed.scrollHeight}
@@ -41,6 +41,6 @@ $('settings').onclick=$('profile').onclick=()=>$('setup').classList.add('open');
 function openEdit(){$('editText').value=lastPrompt;$('editModal').classList.add('open')}$('cancelEdit').onclick=()=>$('editModal').classList.remove('open');$('resend').onclick=()=>{let t=$('editText').value.trim();$('editModal').classList.remove('open');if(t)run(t)};
 $('mic').onclick=()=>{let R=window.SpeechRecognition||window.webkitSpeechRecognition;if(!R){setStatus('Ses tanıma desteklenmiyor; klavye mikrofonunu kullan.');return}let r=new R();r.lang='tr-TR';r.onresult=e=>{$('prompt').value+=($('prompt').value?' ':'')+e.results[0][0].transcript};r.start()};
 $('menu').onclick=()=>$('setup').classList.add('open');
-try{let saved=secureRead();if(saved&&typeof saved.then==='function')saved.then(v=>{if(v){$('apiKey').value=v}});else if(saved)$('apiKey').value=saved}catch(e){}
+try{let saved=secureRead();if(saved&&typeof saved.then==='function')saved.then(v=>{if(v){$('apiKey').value=v;try{let p=window.GameTorkBridge.getApiProvider();if(p)$('provider').value=p}catch(e){}}});else if(saved){$('apiKey').value=saved;try{let p=window.GameTorkBridge.getApiProvider();if(p)$('provider').value=p}catch(e){}}}catch(e){}
 })();
 </script></body></html>
