@@ -44,7 +44,7 @@ def read_project():
     files = []
     total = 0
     for path in sorted(ROOT.rglob("*")):
-        if not path.is_file() or path.suffix.lower() not in ALLOWED:
+        if not path.is_file() or path.name == "export_presets.cfg" or path.suffix.lower() not in ALLOWED:
             continue
         if ".godot" in path.parts or "android" in path.parts:
             continue
@@ -115,7 +115,7 @@ def main():
                 target = (ROOT / rel_path).resolve()
                 if rel_path.is_absolute() or ".." in rel_path.parts or ROOT not in target.parents:
                     raise RuntimeError("AI attempted to write outside the project.")
-                if target.suffix.lower() not in ALLOWED or not target.is_file():
+                if target.name == "export_presets.cfg" or target.suffix.lower() not in ALLOWED or not target.is_file():
                     raise RuntimeError("AI attempted to change a non-source or missing file: " + rel)
                 total += len(content)
                 if total > MAX_OUTPUT:
