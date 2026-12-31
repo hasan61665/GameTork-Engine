@@ -67,7 +67,7 @@ async function githubApi(path,method='GET',body=null){
 }
 function repoConfig(){const repo=$('githubRepo').value.trim(),branch=$('githubBranch').value.trim();if(!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo))throw Error('Depo biçimi owner/repo olmalı.');if(!/^[A-Za-z0-9._/-]+$/.test(branch)||branch.includes('..')||branch.startsWith('/')||branch.endsWith('/'))throw Error('GitHub dal adı geçersiz.');return{repo,branch}}
 async function verifyGitHub(){
- const cfg=repoConfig();const user=await githubApi('/user');const r=await githubApi('/repos/'+cfg.repo);const branchPath=cfg.branch.split('/').map(encodeURIComponent).join('/');await githubApi('/repos/'+cfg.repo+'/git/ref/heads/'+branchPath);await githubApi('/repos/'+cfg.repo+'/actions/workflows/gametork-game-project.yml/runs?per_page=1');
+ const cfg=repoConfig();const user=await githubApi('/user');const r=await githubApi('/repos/'+cfg.repo);const branchPath=cfg.branch.split('/').map(encodeURIComponent).join('/');await githubApi('/repos/'+cfg.repo+'/git/ref/heads/'+branchPath);
  if(r.permissions&&r.permissions.push===false)throw Error('Bu token depoya yazma iznine sahip değil.');
  githubUser=user.login||'GitHub kullanıcısı';$('githubStatus').textContent='Bağlantı başarılı: '+githubUser+' · '+cfg.repo+' · '+cfg.branch;return true;
 }
