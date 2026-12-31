@@ -1,6 +1,10 @@
 name: GameTork Web Android APK
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'web/**'
+      - '.github/workflows/gametork-web-apk.yml'
   push:
     branches: [main]
     paths:
@@ -207,7 +211,7 @@ jobs:
                           gen.init(new android.security.keystore.KeyGenParameterSpec.Builder(KEY_ALIAS, android.security.keystore.KeyProperties.PURPOSE_ENCRYPT | android.security.keystore.KeyProperties.PURPOSE_DECRYPT).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE).setRandomizedEncryptionRequired(true).build());
                           return gen.generateKey();
                       }
-                      @JavascriptInterface public boolean storeApiKey(String value) {
+                      @JavascriptInterface public boolean storeApiKey(String provider, String value) {
                           try {
                               if (value == null || value.length() < 8 || value.length() > 4096) return false;
                               javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
@@ -218,9 +222,10 @@ jobs:
                               System.arraycopy(iv, 0, payload, 0, iv.length);
                               System.arraycopy(encrypted, 0, payload, iv.length, encrypted.length);
                               String encoded = android.util.Base64.encodeToString(payload, android.util.Base64.NO_WRAP);
-                              return getSharedPreferences("gametork_secure", MODE_PRIVATE).edit().putString("api_key", encoded).commit();
+                              return getSharedPreferences("gametork_secure", MODE_PRIVATE).edit().putString("api_key", encoded).putString("provider", provider).commit();
                           } catch (Exception e) { return false; }
                       }
+                      @JavascriptInterface public String getApiProvider() { return getSharedPreferences("gametork_secure", MODE_PRIVATE).getString("provider", "gemini"); }
                       @JavascriptInterface public String getApiKey() {
                           try {
                               String encoded = getSharedPreferences("gametork_secure", MODE_PRIVATE).getString("api_key", null);
