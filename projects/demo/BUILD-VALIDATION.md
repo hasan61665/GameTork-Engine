@@ -19,3 +19,5 @@ The blank Android export configuration failure was traced to the missing ETC2/AS
 ## Debug signing and runtime smoke test
 
 The CI runner creates a temporary Android debug keystore for each build and supplies it through Godot's documented `GODOT_ANDROID_KEYSTORE_DEBUG_*` environment variables. Before exporting, CI runs the project headlessly for a short smoke test. The keystore is ephemeral and is never committed or uploaded.
+
+The CI export command writes to an absolute `$GITHUB_WORKSPACE/output/GameTork-Game-debug.apk` path. Godot resolves relative export paths from the project directory, so the output path is deliberately absolute.
