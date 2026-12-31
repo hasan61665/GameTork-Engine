@@ -1,0 +1,87 @@
+name: GameTork AI - Godot Game APK
+on:
+  workflow_dispatch:
+    inputs:
+      project_path:
+        description: "Godot proje klasoru (or. projects/my-game)"
+        required: true
+        default: "projects/demo"
+  push:
+    paths:
+      - "projects/**"
+      - ".github/workflows/gametork-game-project.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gametork-game-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  export-android:
+    name: Godot Android APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GODOT_VERSION: "4.4.1"
+      PROJECT_PATH: ${{ github.event.inputs.project_path || 'projects/demo' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate project
+        shell: bash
+        run: |
+          test -f "$PROJECT_PATH/project.godot" || {
+            echo "::error::Godot project not found: $PROJECT_PATH/project.godot"
+            exit 1
+          }
+          test -f "$PROJECT_PATH/export_presets.cfg" || {
+            echo "::error::Missing export_presets.cfg. Add an Android export preset named Android."
+            exit 1
+          }
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-34 build-tools;34.0.0"
+
+      - name: Install Godot and Android export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin" "$HOME/.local/share/godot/export_templates/$GODOT_VERSION.stable"
+          curl -L --fail "https://github.com/godotengine/godot/releases/download/$GODOT_VERSION-stable/Godot_v$GODOT_VERSION-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          install "/tmp/godot/Godot_v$GODOT_VERSION-stable_linux.x86_64" "$HOME/.local/bin/godot"
+          curl -L --fail "https://github.com/godotengine/godot/releases/download/$GODOT_VERSION-stable/Godot_v$GODOT_VERSION-stable_export_templates.tpz" -o /tmp/templates.tpz
+          unzip -q /tmp/templates.tpz -d /tmp/godot-templates
+          cp -R /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/$GODOT_VERSION.stable/"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          godot --version
+
+      - name: Import project
+        run: godot --headless --editor --path "$PROJECT_PATH" --quit
+
+      - name: Export Android debug APK
+        run: |
+          mkdir -p output
+          godot --headless --path "$PROJECT_PATH" --export-debug "Android" output/GameTork-Game-debug.apk
+          test -s output/GameTork-Game-debug.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameTork-Game-Android-APK
+          path: output/GameTork-Game-debug.apk
+          if-no-files-found: error
+          retention-days: 14
