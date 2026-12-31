@@ -85,13 +85,13 @@ function makeAndroidPreset(slug,title){
  return [
   '[preset.0]','',
   'name="Android"','platform="Android"','runnable=true','dedicated_server=false',
-  'custom_features=""','export_filter="all_resources"','include_filter=""','exclude_filter=""','export_path=" "','',
+  'custom_features=""','export_filter="all_resources"','include_filter=""','exclude_filter=""','export_path=""','',
   '[preset.0.options]','custom_template/debug=""','custom_template/release=""',
   'package/unique_name="'+pkg+'"','package/name="'+safeTitle+'"','package/signed=true','package/app_category=2',
   'version/code=1','version/name="1.0"','architectures/armeabi-v7a=false','architectures/arm64-v8a=true',
   'architectures/x86=false','architectures/x86_64=false','keystore/debug=""','keystore/debug_user=""',
   'keystore/debug_password=""','keystore/release=""','keystore/release_user=""','keystore/release_password=""'
- ].join('\\n')+'\\n';
+ ].join('\n')+'\n';
 }
 async function commitGodotProject(files,title){
  const cfg=repoConfig();const slug=(title||'gametork-game').normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,32)||'gametork-game';
