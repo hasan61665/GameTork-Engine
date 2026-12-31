@@ -16,7 +16,7 @@
 
 1. Add a Godot project under `projects/<game>/` and copy the addon into its `addons/` directory.
 2. Enable the plugin in Project Settings > Plugins.
-3. Add a Blood source asset recipe under the repository (for example `projects/assets/car.blood`).
+3. Add a Blood source asset recipe under the repository (for example `projects/assets/car.blood`). Its module namespace must be `bloodshot.car` when `asset_name` is `car`; follow the Bloodshot film conventions and keep the exported geometry in a static `Scene3D`.
 4. Run **GameTork Bloodshot GLB Asset Build** from GitHub Actions with that source path. Download the `GameTork-Bloodshot-GLB` artifact and place its GLB in the Godot project's asset folder.
 5. Open the 3D scene and import the GLB through the bridge. Then run the Godot Android APK workflow.
 
