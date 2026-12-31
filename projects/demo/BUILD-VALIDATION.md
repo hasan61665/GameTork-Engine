@@ -14,3 +14,8 @@ Build trigger smoke test: the workflow now fetches parent history before resolvi
 Preset validation retest: malformed Android preset entry removed; CI will re-import and export this demo.
 
 Verbose export diagnostic run: the Android preset still reports configuration errors after project import; the next CI run includes verbose Godot export diagnostics to identify the exact setting.
+
+
+## Debug signing and runtime smoke test
+
+The CI runner creates a temporary Android debug keystore for each build and supplies it through Godot's documented `GODOT_ANDROID_KEYSTORE_DEBUG_*` environment variables. Before exporting, CI runs the project headlessly for a short smoke test. The keystore is ephemeral and is never committed or uploaded.
