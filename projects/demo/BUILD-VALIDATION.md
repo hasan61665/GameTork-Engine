@@ -12,3 +12,5 @@ A push that changes files under exactly one `projects/<game-name>/` directory au
 Build trigger smoke test: the workflow now fetches parent history before resolving the changed project directory.
 
 Preset validation retest: malformed Android preset entry removed; CI will re-import and export this demo.
+
+Verbose export diagnostic run: the Android preset still reports configuration errors after project import; the next CI run includes verbose Godot export diagnostics to identify the exact setting.
