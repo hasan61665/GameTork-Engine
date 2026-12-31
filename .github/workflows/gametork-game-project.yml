@@ -10,6 +10,9 @@ on:
   push:
     paths:
       - "projects/**"
+  pull_request:
+    paths:
+      - "projects/**"
 
 permissions:
   contents: read
@@ -41,10 +44,15 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
             project_path="$REQUESTED_PROJECT_PATH"
           else
-            mapfile -t roots < <(git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA" | awk -F/ '$1 == "projects" && NF >= 3 { print $1 "/" $2 }' | sort -u)
+            if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+              changed_files="$(git diff --name-only "origin/$GITHUB_BASE_REF...$GITHUB_SHA")"
+            else
+              changed_files="$(git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA")"
+            fi
+            mapfile -t roots < <(printf '%s\\n' "$changed_files" | awk -F/ '$1 == "projects" && NF >= 3 { print $1 "/" $2 }' | sort -u)
             if [[ "${#roots[@]}" -ne 1 ]]; then
-              echo "::error::A push build must change files in exactly one projects/<game-name>/ folder."
-              printf 'Detected: %s\n' "${roots[*]}"
+              echo "::error::A build must change files in exactly one projects/<game-name>/ folder."
+              printf 'Detected: %s\\n' "${roots[*]}"
               exit 1
             fi
             project_path="${roots[0]}"
