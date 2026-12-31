@@ -9,7 +9,6 @@ on:
   push:
     paths:
       - "projects/**"
-      - ".github/workflows/gametork-game-project.yml"
 
 permissions:
   contents: read
