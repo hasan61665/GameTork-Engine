@@ -18,6 +18,11 @@ on:
         default: "f0"
         type: string
 
+  push:
+    paths:
+      - "projects/**/*.blood"
+      - ".github/workflows/gametork-bloodshot-glb.yml"
+
 permissions:
   contents: read
 
@@ -96,7 +101,12 @@ jobs:
           "target/$ASSET_NAME" --export-glb "../output/$ASSET_NAME.glb" --at "$FRAME"
           test -s "../output/$ASSET_NAME.glb"
           cd ..
-          printf '{"asset":"%s.glb","format":"glb","source":"%s","frame":"%s"}\\n' "$ASSET_NAME" "$BLOODSHOT_SOURCE" "$FRAME" > output/asset-manifest.json
+          python3 - <<'PY'
+          import json, os
+          with open("output/asset-manifest.json", "w", encoding="utf-8") as stream:
+              json.dump({"asset": os.environ["ASSET_NAME"] + ".glb", "format": "glb", "source": os.environ["BLOODSHOT_SOURCE"], "frame": os.environ["FRAME"]}, stream)
+              stream.write(chr(10))
+          PY
 
       - name: Upload Bloodshot GLB
         uses: actions/upload-artifact@v4
