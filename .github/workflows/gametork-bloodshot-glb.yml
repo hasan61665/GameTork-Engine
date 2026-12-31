@@ -1,0 +1,79 @@
+name: GameTork Bloodshot GLB Asset Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      bloodshot_source:
+        description: "Repo icindeki .blood film dosyasi (orn. projects/assets/car.blood)"
+        required: true
+        type: string
+      asset_name:
+        description: "GLB cikti adi (ASCII, kucuk harf)"
+        required: true
+        default: "gametork-asset"
+        type: string
+      frame:
+        description: "Disari aktarilacak kare (orn. f0)"
+        required: true
+        default: "f0"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-glb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout GameTork project
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate input
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ inputs.asset_name }}" in (*[!a-z0-9_-]*|'') echo "Invalid asset_name"; exit 1;; esac
+          test -f "${{ inputs.bloodshot_source }}"
+          case "${{ inputs.bloodshot_source }}" in *.blood) ;; *) echo "Source must be a .blood file"; exit 1;; esac
+
+      - name: Checkout Bloodshot
+        uses: actions/checkout@v4
+        with:
+          repository: anomalyco/bloodshot
+          path: _bloodshot
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang curl unzip git pkg-config libwayland-dev libxcb1-dev libxkbcommon-dev libfontconfig1-dev libharfbuzz-dev libfreetype-dev libfribidi-dev libicu-dev libglu1-mesa-dev libcairo2-dev libpng-dev zlib1g-dev libvulkan-dev glslc ffmpeg
+
+      - name: Install pinned Blood toolchain
+        working-directory: _bloodshot
+        run: ./scripts/bloodshot setup
+
+      - name: Compile and export GLB
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="${{ inputs.asset_name }}"
+          frame="${{ inputs.frame }}"
+          mkdir -p "_bloodshot/src/examples/studies" output
+          cp "${{ inputs.bloodshot_source }}" "_bloodshot/src/examples/studies/$name.blood"
+          cd _bloodshot
+          ./scripts/bloodshot build "$name"
+          "target/$name" --export-glb "../output/$name.glb" --at "$frame"
+          test -s "../output/$name.glb"
+          cd ..
+          printf '{"asset":"%s.glb","format":"glb","source":"%s","frame":"%s"}\n' "$name" "${{ inputs.bloodshot_source }}" "$frame" > output/asset-manifest.json
+
+      - name: Upload Bloodshot GLB
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameTork-Bloodshot-GLB
+          path: output/*
+          if-no-files-found: error
+          retention-days: 14
