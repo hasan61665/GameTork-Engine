@@ -85,7 +85,7 @@ function ensureAndroidTextureCompression(projectText){
  const existing=lines.findIndex(line=>line.trim().startsWith(key));
  if(existing>=0){lines[existing]=key+'true';return lines.join(nl)}
  const section=lines.findIndex(line=>line.trim()==='[rendering]');
- if(section>=0){let end=section+1;while(end<lines.length&&!/^\\s*\\[/.test(lines[end]))end++;lines.splice(end,0,key+'true')}
+ if(section>=0){let end=section+1;while(end<lines.length&&!lines[end].trim().startsWith('['))end++;lines.splice(end,0,key+'true')}
  else lines.push('','[rendering]',key+'true');
  return lines.join(nl);
 }
