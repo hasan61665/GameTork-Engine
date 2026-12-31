@@ -14,7 +14,7 @@
 <label class="field">GitHub dalı<input id="githubBranch" value="feature/github-game-build-pipeline" autocomplete="off"></label>
 <label class="field">GitHub erişim token'ı<input id="githubToken" type="password" autocomplete="off" placeholder="github_pat_…"></label>
 <label class="field"><span><input type="checkbox" id="rememberGithub" checked style="width:auto"> Android cihazında güvenli sakla</span></label>
-<div class="hint">GitHub token izinleri: Contents: Read and write; Metadata: Read-only otomatik eklenir. Actions izni bu sürümde zorunlu değildir; derleme bağlantısı GitHub'da açılır. Bu dal mevcut olmalı. Token'ı yalnızca kendi cihazındaki uygulamaya gir.</div>
+<div class="hint">GitHub token izinleri: Contents: Read and write; Metadata: Read-only otomatik eklenir. Actions: Read-only (uygulama derleme durumunu okuyabilsin diye). Metadata: Read-only otomatik eklenir. Bu dal mevcut olmalı. Token'ı yalnızca kendi cihazındaki uygulamaya gir.</div>
 <button class="secondary" id="connectGithub" style="width:100%">GitHub bağlantısını doğrula</button>
 <div class="status" id="githubStatus"></div>
 <div class="status" id="setupStatus"></div><div class="dialogbuttons"><button class="primary" id="connect">Bağlan ve doğrula</button></div></section></div>
@@ -67,7 +67,7 @@ async function githubApi(path,method='GET',body=null){
 }
 function repoConfig(){const repo=$('githubRepo').value.trim(),branch=$('githubBranch').value.trim();if(!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo))throw Error('Depo biçimi owner/repo olmalı.');if(!/^[A-Za-z0-9._/-]+$/.test(branch)||branch.includes('..')||branch.startsWith('/')||branch.endsWith('/'))throw Error('GitHub dal adı geçersiz.');return{repo,branch}}
 async function verifyGitHub(){
- const cfg=repoConfig();const user=await githubApi('/user');const r=await githubApi('/repos/'+cfg.repo);const branchPath=cfg.branch.split('/').map(encodeURIComponent).join('/');await githubApi('/repos/'+cfg.repo+'/git/ref/heads/'+branchPath);
+ const cfg=repoConfig();const user=await githubApi('/user');const r=await githubApi('/repos/'+cfg.repo);const branchPath=cfg.branch.split('/').map(encodeURIComponent).join('/');await githubApi('/repos/'+cfg.repo+'/git/ref/heads/'+branchPath);await githubApi('/repos/'+cfg.repo+'/actions/workflows/gametork-game-project.yml/runs?per_page=1');
  if(r.permissions&&r.permissions.push===false)throw Error('Bu token depoya yazma iznine sahip değil.');
  githubUser=user.login||'GitHub kullanıcısı';$('githubStatus').textContent='Bağlantı başarılı: '+githubUser+' · '+cfg.repo+' · '+cfg.branch;return true;
 }
@@ -108,6 +108,18 @@ async function commitGodotProject(files,title){
  await githubApi('/repos/'+cfg.repo+'/git/refs/heads/'+branchPath,'PATCH',{sha:commit.sha,force:false});
  return{repo:cfg.repo,branch:cfg.branch,path:projectPath,sha:commit.sha,files:finalFiles.map(x=>projectPath+'/'+x.path),actions:'https://github.com/'+cfg.repo+'/actions/workflows/gametork-game-project.yml'};
 }
+async function checkBuildStatus(result,button,status){
+ const cfg=repoConfig();button.disabled=true;status.textContent='GitHub Actions derlemesi aranıyor…';
+ try{
+  const q='/repos/'+cfg.repo+'/actions/workflows/gametork-game-project.yml/runs?branch='+encodeURIComponent(result.branch)+'&per_page=10';
+  const data=await githubApi(q);const run=(data.workflow_runs||[]).find(x=>x.head_sha===result.sha);
+  if(!run){status.textContent='Bu commit için derleme görünmüyor. GitHub Actions izinlerini ve workflow durumunu kontrol et.';return}
+  const state=run.status==='completed'?(run.conclusion==='success'?'APK başarıyla üretildi.': 'Derleme sonucu: '+run.conclusion):'Derleme sürüyor: '+run.status;
+  status.textContent=state+' · '+run.name;
+  const link=document.createElement('a');link.href=run.html_url;link.target='_self';link.textContent='Derleme ayrıntıları / APK artifact';link.style.display='block';link.style.color='#6edce8';link.style.marginTop='8px';status.appendChild(link);
+ }catch(e){status.textContent='Derleme durumu okunamadı: '+e.message}
+ finally{button.disabled=false}
+}
 async function generateGodotProject(prompt,concept){
  if(busy)return;if(!githubToken){$('setup').classList.add('open');$('githubStatus').textContent='Önce GitHub bağlantısını doğrula.';return}
  busy=true;$('send').disabled=true;addTyping('Godot proje dosyaları oluşturuluyor…');setStatus('Godot 4.4.1 proje dosyaları üretiliyor…');
@@ -116,7 +128,7 @@ async function generateGodotProject(prompt,concept){
   for(const model of models){try{setStatus('Proje kodu oluşturuluyor: '+model);const raw=await generateFilesWithModel(model,prompt,concept);const parsed=parseModelJson(raw);if(!Array.isArray(parsed.files))throw Error('Model files listesi döndürmedi.');const files=parsed.files.filter(x=>x&&typeof x.path==='string'&&typeof x.content==='string');if(files.length<3||files.length>20)throw Error('Proje dosyası sayısı geçersiz: '+files.length);const seen=new Set();let total=0;for(const file of files){if(file.path.startsWith('/')||file.path.includes('..')||file.path.includes('\\')||! /^[A-Za-z0-9_./-]+$/.test(file.path)||seen.has(file.path))throw Error('Güvenli olmayan veya tekrarlanan dosya yolu: '+file.path);seen.add(file.path);total+=file.content.length}if(total>700000)throw Error('Üretilen proje 700 KB sınırını aşıyor.');for(const required of ['project.godot','Main.tscn','main.gd'])if(!seen.has(required))throw Error('Zorunlu dosya eksik: '+required);generated=files;used=model;break}catch(e){if(!isLimit(e)&&e.name!=='SyntaxError'&&! /JSON|files|dosya|yolu|sınır|sayi|sayısı/i.test(e.message))throw e;setStatus(model+' başarısız; sıradaki model deneniyor…',true)}}
   if(!generated)throw Error('Hiçbir model geçerli Godot dosya paketi üretemedi.');
   removeTyping();addTyping('Dosyalar GitHub deposuna kaydediliyor…');const result=await commitGodotProject(generated,concept.title||'GameTork Game');removeTyping();
-  const m=document.createElement('div');m.className='message';const c=document.createElement('article');c.className='gamecard';const h=document.createElement('h2');h.textContent='Godot projesi GitHub’a kaydedildi';const p=document.createElement('p');p.className='details';p.textContent='Model: '+used+' · Dal: '+result.branch+' · Klasör: '+result.path+' · Dosya: '+result.files.length+' · Commit: '+result.sha.slice(0,7);const list=document.createElement('pre');list.style.whiteSpace='pre-wrap';list.textContent=result.files.join('\n');const a=document.createElement('a');a.href=result.actions;a.textContent='GitHub Actions: APK derleme durumunu aç';a.style.color='#6edce8';a.style.display='block';a.style.marginTop='14px';a.target='_self';c.append(h,p,list,a);m.append(c);feed.append(m);feed.scrollTop=feed.scrollHeight;setStatus('Proje dosyaları gönderildi. GitHub Actions push tetiklemesiyle APK derlemesi başlayacak.');
+  const m=document.createElement('div');m.className='message';const c=document.createElement('article');c.className='gamecard';const h=document.createElement('h2');h.textContent='Godot projesi GitHub’a kaydedildi';const p=document.createElement('p');p.className='details';p.textContent='Model: '+used+' · Dal: '+result.branch+' · Klasör: '+result.path+' · Dosya: '+result.files.length+' · Commit: '+result.sha.slice(0,7);const list=document.createElement('pre');list.style.whiteSpace='pre-wrap';list.textContent=result.files.join('\n');const a=document.createElement('a');a.href=result.actions;a.textContent='GitHub Actions iş akışını aç';a.style.color='#6edce8';a.style.display='block';a.style.marginTop='14px';a.target='_self';const check=document.createElement('button');check.className='secondary';check.style.width='100%';check.style.marginTop='12px';check.textContent='Derleme durumunu kontrol et';const buildStatus=document.createElement('div');buildStatus.className='status';check.onclick=()=>checkBuildStatus(result,check,buildStatus);c.append(h,p,list,a,check,buildStatus);m.append(c);feed.append(m);feed.scrollTop=feed.scrollHeight;setStatus('Proje dosyaları gönderildi. GitHub Actions push tetiklemesiyle APK derlemesi başlayacak.');
  }catch(e){removeTyping();let m=document.createElement('div');m.className='message';let p=document.createElement('p');p.className='intro error';p.textContent='Godot proje üretimi tamamlanamadı: '+e.message;m.append(p);feed.append(m);setStatus('Proje üretimi başarısız',true)}finally{busy=false;$('send').disabled=false}
 }
 
