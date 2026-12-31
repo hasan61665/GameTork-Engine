@@ -27,6 +27,17 @@ The Android wrapper encrypts saved API and GitHub tokens with AES-GCM using a ke
 - The Bloodshot workflow remains experimental. Bloodshot exports assets; Godot remains responsible for gameplay, physics, input, and Android runtime.
 - APKs produced by the current workflow are debug-signed test builds. A release build for Play Store distribution requires a user-controlled release keystore and signing credentials.
 
+## Optional one-shot AI build repair
+
+The repository includes a bounded repair workflow. When the Godot APK workflow fails, it can retrieve the failed build log, ask Gemini to repair only existing Godot source/configuration files, commit one repair attempt, and let the normal APK workflow run again. It refuses to edit export presets, signing files, CI workflows, or paths outside the affected project. It will not loop indefinitely: a failed AI-repair commit is not repaired a second time automatically.
+
+To enable it, open the repository on GitHub:
+1. Settings -> Secrets and variables -> Actions.
+2. Create a repository secret named `GEMINI_API_KEY`.
+3. Paste a Gemini API key there and save it.
+
+This secret is independent of the API key entered in the Android app. The app does not upload its key to GitHub. Without this secret, the normal Godot build still runs, but automatic repair is skipped. The repair workflow has not yet been validated end-to-end with a configured secret.
+
 ## Build result
 
 Open the repository's Actions tab and select **GameTork AI - Godot Game APK**. Download the `GameTork-Game-Android-APK` artifact from a successful run. Artifacts are retained for 14 days.
