@@ -24,16 +24,95 @@ jobs:
     timeout-minutes: 45
     env:
       GODOT_VERSION: "4.4.1"
-      PROJECT_PATH: ${{ github.event.inputs.project_path || 'projects/demo' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           persist-credentials: false
 
+      - name: Resolve project path
+        id: resolve
+        shell: bash
+        env:
+          REQUESTED_PROJECT_PATH: ${{ inputs.project_path }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            project_path="$REQUESTED_PROJECT_PATH"
+          else
+            mapfile -t roots < <(git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA" | awk -F/ '$1 == "projects" && NF >= 3 { print $1 "/" $2 }' | sort -u)
+            if [[ "${#roots[@]}" -ne 1 ]]; then
+              echo "::error::A push build must change files in exactly one projects/<game-name>/ folder."
+              printf 'Detected: %s\n' "${roots[*]}"
+              exit 1
+            fi
+            project_path="${roots[0]}"
+          fi
+          case "$project_path" in
+            projects/*) ;;
+            *) echo "::error::Project path must be inside projects/"; exit 1 ;;
+          esac
+          if [[ "$project_path" == *".."* || "$project_path" == *
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-34 build-tools;34.0.0"
+
+      - name: Install Godot and Android export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin" "$HOME/.local/share/godot/export_templates/$GODOT_VERSION.stable"
+          curl -L --fail "https://github.com/godotengine/godot/releases/download/$GODOT_VERSION-stable/Godot_v$GODOT_VERSION-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          install "/tmp/godot/Godot_v$GODOT_VERSION-stable_linux.x86_64" "$HOME/.local/bin/godot"
+          curl -L --fail "https://github.com/godotengine/godot/releases/download/$GODOT_VERSION-stable/Godot_v$GODOT_VERSION-stable_export_templates.tpz" -o /tmp/templates.tpz
+          unzip -q /tmp/templates.tpz -d /tmp/godot-templates
+          cp -R /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/$GODOT_VERSION.stable/"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          godot --version
+
+      - name: Import and validate Godot project
+        shell: bash
+        run: |
+          set -euo pipefail
+          godot --headless --editor --path "$PROJECT_PATH" --quit
+          test -f "$PROJECT_PATH/project.godot"
+
+      - name: Export Android debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          godot --headless --path "$PROJECT_PATH" --export-debug "Android" output/GameTork-Game-debug.apk
+          test -s output/GameTork-Game-debug.apk
+          unzip -t output/GameTork-Game-debug.apk >/dev/null
+          echo "APK size: $(du -h output/GameTork-Game-debug.apk | cut -f1)"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameTork-Game-Android-APK
+          path: output/GameTork-Game-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+\n'* ]]; then
+            echo "::error::Invalid project path"
+            exit 1
+          fi
+          echo "PROJECT_PATH=$project_path" >> "$GITHUB_ENV"
+          echo "Resolved Godot project: $project_path"
+
       - name: Validate project
         shell: bash
         run: |
+          set -euo pipefail
           test -f "$PROJECT_PATH/project.godot" || {
             echo "::error::Godot project not found: $PROJECT_PATH/project.godot"
             exit 1
