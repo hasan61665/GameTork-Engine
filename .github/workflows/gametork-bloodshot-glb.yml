@@ -22,6 +22,13 @@ permissions:
   contents: read
 
 jobs:
+  manual-only-notice:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Explain manual-only behavior
+        run: echo "Bloodshot GLB export is experimental and runs only when manually dispatched with a .blood source file."
+
   build-glb:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -36,11 +43,18 @@ jobs:
 
       - name: Validate input
         shell: bash
+        env:
+          BLOODSHOT_SOURCE: ${{ inputs.bloodshot_source }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+          FRAME: ${{ inputs.frame }}
         run: |
           set -euo pipefail
-          case "${{ inputs.asset_name }}" in (*[!a-z0-9_-]*|'') echo "Invalid asset_name"; exit 1;; esac
-          test -f "${{ inputs.bloodshot_source }}"
-          case "${{ inputs.bloodshot_source }}" in *.blood) ;; *) echo "Source must be a .blood file"; exit 1;; esac
+          [[ "$ASSET_NAME" =~ ^[a-z0-9_-]+$ ]] || { echo "::error::Invalid asset_name"; exit 1; }
+          [[ "$FRAME" =~ ^f[0-9]+$ ]] || { echo "::error::Frame must look like f0 or f12"; exit 1; }
+          [[ "$BLOODSHOT_SOURCE" == projects/* ]] || { echo "::error::Source must be under projects/"; exit 1; }
+          [[ "$BLOODSHOT_SOURCE" != *".."* ]] || { echo "::error::Invalid source path"; exit 1; }
+          [[ "$BLOODSHOT_SOURCE" == *.blood ]] || { echo "::error::Source must be a .blood file"; exit 1; }
+          test -f "$BLOODSHOT_SOURCE"
 
       - name: Checkout Bloodshot
         uses: actions/checkout@v4
@@ -52,7 +66,7 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang curl unzip git pkg-config libwayland-dev libxcb1-dev libxkbcommon-dev libfontconfig1-dev libharfbuzz-dev libfreetype-dev libfribidi-dev libicu-dev libglu1-mesa-dev libcairo2-dev libpng-dev zlib1g-dev libvulkan-dev glslc ffmpeg
+          sudo apt-get install -y clang lld cmake ninja-build curl unzip git pkg-config libssl-dev libwayland-dev libxcb1-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-xinput-dev libxkbcommon-dev libfontconfig1-dev libharfbuzz-dev libfreetype-dev libfribidi-dev libicu-dev libglu1-mesa-dev libcairo2-dev libpng-dev zlib1g-dev libvulkan-dev glslc ffmpeg libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev
 
       - name: Install wgpu-native
         shell: bash
@@ -69,18 +83,20 @@ jobs:
 
       - name: Compile and export GLB
         shell: bash
+        env:
+          BLOODSHOT_SOURCE: ${{ inputs.bloodshot_source }}
+          ASSET_NAME: ${{ inputs.asset_name }}
+          FRAME: ${{ inputs.frame }}
         run: |
           set -euo pipefail
-          name="${{ inputs.asset_name }}"
-          frame="${{ inputs.frame }}"
           mkdir -p "_bloodshot/src/examples/studies" output
-          cp "${{ inputs.bloodshot_source }}" "_bloodshot/src/examples/studies/$name.blood"
+          cp "$BLOODSHOT_SOURCE" "_bloodshot/src/examples/studies/$ASSET_NAME.blood"
           cd _bloodshot
-          ./scripts/bloodshot build "$name"
-          "target/$name" --export-glb "../output/$name.glb" --at "$frame"
-          test -s "../output/$name.glb"
+          ./scripts/bloodshot build "$ASSET_NAME"
+          "target/$ASSET_NAME" --export-glb "../output/$ASSET_NAME.glb" --at "$FRAME"
+          test -s "../output/$ASSET_NAME.glb"
           cd ..
-          printf '{"asset":"%s.glb","format":"glb","source":"%s","frame":"%s"}\n' "$name" "${{ inputs.bloodshot_source }}" "$frame" > output/asset-manifest.json
+          printf '{"asset":"%s.glb","format":"glb","source":"%s","frame":"%s"}\\n' "$ASSET_NAME" "$BLOODSHOT_SOURCE" "$FRAME" > output/asset-manifest.json
 
       - name: Upload Bloodshot GLB
         uses: actions/upload-artifact@v4
