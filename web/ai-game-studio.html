@@ -80,9 +80,16 @@ async function generateFilesWithModel(model,prompt,concept){
  let data=await request('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'Content-Type':'application/json','x-api-key':c.key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model,max_tokens:16000,system,messages:[{role:'user',content:'Generate the complete Godot project files for this game request. '+prompt}]})});return (data.content||[]).filter(x=>x.type==='text').map(x=>x.text).join('');
 }
 function ensureAndroidTextureCompression(projectText){
- let text=String(projectText||'');
- const key='textures/vram_compression/import_etc2_astc';
- const re=new RegExp('^'+key.replace(/[.*+?^${}()|[\\]\\\\]/g,'\\\\function makeAndroidPreset(slug,title){')+'=.*
+ const nl=String.fromCharCode(10),key='textures/vram_compression/import_etc2_astc=';
+ const lines=String(projectText||'').split(nl);
+ const existing=lines.findIndex(line=>line.trim().startsWith(key));
+ if(existing>=0){lines[existing]=key+'true';return lines.join(nl)}
+ const section=lines.findIndex(line=>line.trim()==='[rendering]');
+ if(section>=0){let end=section+1;while(end<lines.length&&!/^\\s*\\[/.test(lines[end]))end++;lines.splice(end,0,key+'true')}
+ else lines.push('','[rendering]',key+'true');
+ return lines.join(nl);
+}
+function makeAndroidPreset(slug,title){')+'=.*
  const pkg='com.gametork.'+slug.replace(/-/g,'').slice(0,24);
  const safeTitle=String(title||'GameTork Game').replace(/["\\\\]/g,'').slice(0,40);
  return [
